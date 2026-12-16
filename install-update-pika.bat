@@ -1,9 +1,12 @@
 @echo off
 REM ============================================================================
-REM  Pika installer / updater — double-click to install Pika into Rhino 8, or to
-REM  update to the newest build. Downloads the latest release from the public
-REM  Pika-dist repo (no GitHub login needed) and installs it via Rhino's Yak.
-REM  Run this same file again anytime to update to the newest build.
+REM  Pika installer / updater — double-click to install Pika into Rhino 9 and/or
+REM  Rhino 8 (every one this PC has), or to update to the newest build. Downloads
+REM  the latest release from the public Pika-dist repo (no GitHub login needed)
+REM  and installs it via Rhino's Yak. Run this same file again anytime to update.
+REM
+REM  The PowerShell half is below the marker line; this half only hands it over.
+REM  SOURCE: build/install-update-pika.bat. build/publish.ps1 copies it to Pika-dist.
 REM ============================================================================
 setlocal
 
@@ -24,6 +27,124 @@ echo             P U B L I C   R E L E A S E
 echo  ==================================================
 echo(
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; chcp 65001 > $null; $yak='C:\Program Files\Rhino 8\System\Yak.exe'; if(-not (Test-Path $yak)){Write-Host 'ERROR: Rhino 8 not found (no Yak.exe). Install Rhino 8 first.' -ForegroundColor Red; Read-Host 'Press Enter to exit'; exit 1}; Write-Host 'Checking for the latest Pika build...'; try { $r=Invoke-RestMethod 'https://api.github.com/repos/evanemerydesign/Pika-dist/releases/latest' -Headers @{'User-Agent'='pika-updater'} } catch { Write-Host ('ERROR: could not reach GitHub: ' + $_.Exception.Message) -ForegroundColor Red; Read-Host 'Press Enter to exit'; exit 1 }; $a=$r.assets | Where-Object { $_.name -like '*.yak' } | Select-Object -First 1; if(-not $a){Write-Host 'ERROR: no .yak in the latest release.' -ForegroundColor Red; Read-Host 'Press Enter to exit'; exit 1}; $pkgDir=Join-Path $env:APPDATA 'McNeel\Rhinoceros\packages\8.0\pika'; $installed='not installed'; if (Test-Path $pkgDir) { $v = Get-ChildItem $pkgDir -Directory -ErrorAction SilentlyContinue | Sort-Object { try { [version]$_.Name } catch { [version]'0.0.0' } } | Select-Object -Last 1; if ($v) { $installed = $v.Name } }; Write-Host ''; Write-Host ('Installed : ' + $installed) -ForegroundColor Cyan; Write-Host ('Available : ' + $r.tag_name) -ForegroundColor Cyan; Write-Host ''; if ($r.body) { $bl = $r.body -split '\r?\n'; $si=-1; for ($i=0;$i -lt $bl.Count;$i++){ if ($bl[$i] -match 'TL;DR'){ $si=$i+1; break } }; if ($si -ge 0) { $bug1=[char]::ConvertFromUtf32(0x1F41B); $bug2=[char]::ConvertFromUtf32(0x1F41E); $others=@(); $bugs=@(); for ($j=$si;$j -lt $bl.Count;$j++){ if ($bl[$j] -match '^---'){ break }; if ($bl[$j].Trim() -eq ''){ continue }; if ($bl[$j].Contains($bug1) -or $bl[$j].Contains($bug2)) { $bugs += $bl[$j] } else { $others += $bl[$j] } }; if ($others.Count -gt 0) { Write-Host 'That New New' -ForegroundColor Green; foreach ($ln in $others) { Write-Host $ln } }; if ($bugs.Count -gt 0) { Write-Host ''; Write-Host 'Broke Shit We Fixed' -ForegroundColor Red; foreach ($ln in $bugs) { Write-Host $ln } }; Write-Host '' } }; $t=Join-Path $env:TEMP 'pika-update'; Remove-Item $t -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $t | Out-Null; $d=Join-Path $t $a.name; Write-Host ('Downloading ' + $r.tag_name + '  (' + $a.name + ')...'); Invoke-WebRequest $a.browser_download_url -OutFile $d; Write-Host 'Installing into Rhino 8...'; & $yak install --source $t pika; Write-Host ''; Write-Host 'Done. Now restart Rhino 8 and type:  Pika' -ForegroundColor Green; Read-Host 'Press Enter to close'"
+set "PIKA_SELF=%~f0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:PIKA_SELF); Invoke-Expression $s.Substring($s.LastIndexOf('#::PIKA' + '-PS::'))"
+exit /b %ERRORLEVEL%
 
-endlocal
+#::PIKA-PS::
+$ErrorActionPreference = 'Stop'
+$ProgressPreference    = 'SilentlyContinue'   # PS 5.1 downloads crawl while drawing a progress bar
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
+
+function Stop-Install([string]$why) {
+  Write-Host ''
+  Write-Host "ERROR: $why" -ForegroundColor Red
+  Read-Host 'Press Enter to close' | Out-Null
+  exit 1
+}
+function ConvertTo-Version([string]$s) { try { [version]($s -replace '^v', '') } catch { [version]'0.0.0' } }
+
+# Every Rhino that can run Pika, newest first. The registry knows a custom install folder;
+# the default folder is the fallback.
+function Find-Rhino {
+  foreach ($major in 9, 8) {
+    $dirs = @()
+    try { $dirs += (Get-ItemProperty "HKLM:\SOFTWARE\McNeel\Rhinoceros\$major.0\Install" -ErrorAction Stop).Path } catch {}
+    $dirs += "$env:ProgramFiles\Rhino $major\System"
+    foreach ($d in $dirs) {
+      if ($d -and (Test-Path (Join-Path $d 'Yak.exe'))) {
+        [pscustomobject]@{
+          Name = "Rhino $major"
+          Yak  = Join-Path $d 'Yak.exe'
+          Pkg  = Join-Path $env:APPDATA "McNeel\Rhinoceros\packages\$major.0\pika"
+        }
+        break
+      }
+    }
+  }
+}
+
+# The version Rhino will load: Yak names it in manifest.txt beside the version folders.
+function Get-Installed($r) {
+  $m = Join-Path $r.Pkg 'manifest.txt'
+  if (Test-Path $m) { return (Get-Content $m -Raw).Trim() }
+  return ''
+}
+
+try {
+  $rhinos = @(Find-Rhino)
+  if (-not $rhinos) { Stop-Install 'Rhino 8 or Rhino 9 was not found on this PC. Install Rhino first, then run this again.' }
+
+  Write-Host 'Checking for the latest Pika build...'
+  try { $rel = Invoke-RestMethod 'https://api.github.com/repos/evanemerydesign/Pika-dist/releases/latest' -Headers @{ 'User-Agent' = 'pika-updater' } }
+  catch { Stop-Install "could not reach GitHub: $($_.Exception.Message)" }
+  $asset = $rel.assets | Where-Object { $_.name -like '*.yak' } | Select-Object -First 1
+  if (-not $asset) { Stop-Install 'the latest release has no Pika package in it.' }
+  $version = $rel.tag_name -replace '^v', ''
+
+  Write-Host ''
+  foreach ($r in $rhinos) {
+    $have = Get-Installed $r
+    Write-Host ("{0} : {1}" -f $r.Name, $(if ($have) { "Pika $have installed" } else { 'Pika not installed' })) -ForegroundColor Cyan
+  }
+  Write-Host "Latest  : Pika $version" -ForegroundColor Cyan
+  Write-Host ''
+
+  # The release notes' TL;DR, bug fixes in their own list.
+  if ($rel.body) {
+    $bug = @([char]::ConvertFromUtf32(0x1F41B), [char]::ConvertFromUtf32(0x1F41E))
+    $news = @(); $fixes = @(); $on = $false
+    foreach ($ln in ($rel.body -split '\r?\n')) {
+      if (-not $on) { if ($ln -match 'TL;DR') { $on = $true }; continue }
+      if ($ln -match '^---') { break }
+      if (-not $ln.Trim()) { continue }
+      if ($ln.Contains($bug[0]) -or $ln.Contains($bug[1])) { $fixes += $ln } else { $news += $ln }
+    }
+    if ($news)  { Write-Host 'That New New' -ForegroundColor Green; $news | ForEach-Object { Write-Host $_ }; Write-Host '' }
+    if ($fixes) { Write-Host 'Broke Shit We Fixed' -ForegroundColor Red; $fixes | ForEach-Object { Write-Host $_ }; Write-Host '' }
+  }
+
+  # A running Rhino locks Pika's files.
+  while (Get-Process -Name Rhino -ErrorAction SilentlyContinue) {
+    Write-Host 'Rhino is open. Save your work and close it.' -ForegroundColor Yellow
+    $a = Read-Host 'Press Enter when Rhino is closed (or type Q to quit)'
+    if ($a -match '^\s*q') { exit 1 }
+  }
+
+  $tmp = Join-Path $env:TEMP 'pika-update'
+  Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force $tmp | Out-Null
+  Write-Host "Downloading Pika $version..."
+  try { Invoke-WebRequest $asset.browser_download_url -OutFile (Join-Path $tmp $asset.name) -UseBasicParsing }
+  catch { Stop-Install "the download failed: $($_.Exception.Message)" }
+
+  $ok = @(); $bad = @()
+  foreach ($r in $rhinos) {
+    Write-Host ''
+    Write-Host "Installing into $($r.Name)..." -ForegroundColor Cyan
+    try {
+      # A local test build (9.9.9) outranks every public one, so it has to go first.
+      $have = Get-Installed $r
+      if ($have -and (ConvertTo-Version $have) -gt (ConvertTo-Version $version)) {
+        Write-Host "Removing the newer test build $have first."
+        & $r.Yak uninstall pika
+      }
+      & $r.Yak install --source $tmp pika
+      $code = $LASTEXITCODE
+      # Trust the files, not the exit code alone.
+      $there = (Get-Installed $r) -eq $version -and (Get-ChildItem (Join-Path $r.Pkg $version) -Filter Pika.rhp -Recurse -ErrorAction SilentlyContinue)
+      if ($code -eq 0 -and $there) { $ok += $r.Name } else { $bad += $r.Name }
+    } catch {
+      Write-Host $_.Exception.Message -ForegroundColor Red
+      $bad += $r.Name
+    }
+  }
+  Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+
+  Write-Host ''
+  if ($ok)  { Write-Host "Done. Pika $version is in $($ok -join ' and '). Open Rhino and type:  Pika" -ForegroundColor Green }
+  if ($bad) { Stop-Install "Pika did not install into $($bad -join ' or '). Close Rhino and run this again. If it still fails, send us a picture of this window." }
+  Read-Host 'Press Enter to close' | Out-Null
+  exit 0
+} catch { Stop-Install $_.Exception.Message }
