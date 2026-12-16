@@ -1,4 +1,4 @@
-<img src="docs/github-graphics/hero-a.jpg" width="100%" alt="Pika — Steel fabrication, native to Rhino 8" />
+<img src="docs/github-graphics/hero-a.jpg" width="100%" alt="Pika — Steel fabrication, native to Rhino 8 and 9" />
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/⬇_Install-2563EB?style=for-the-badge" alt="Install" height="44"></a>
@@ -11,9 +11,9 @@
 1. Download **[install-update-pika.bat](https://raw.githubusercontent.com/evanemerydesign/Pika-dist/main/install-update-pika.bat)** (right-click → *Save link as…*)
 2. Close Rhino if it's open, then double-click `install-update-pika.bat`
    - If Windows shows *"Windows protected your PC,"* click **More info → Run anyway**
-3. Open Rhino 8, then type `Pika` (or *Panels* menu → *Pika*) to open the panel
+3. Open Rhino, then type `Pika` (or *Panels* menu → *Pika*) to open the panel
 
-> Requires Rhino 8 (8.31+). Run the same file again anytime to update to the newest build.
+> Requires Rhino 9 or Rhino 8 (8.31+); if you have both, Pika goes into both. Run the same file again anytime to update to the newest build.
 
 ## Documentation
 
