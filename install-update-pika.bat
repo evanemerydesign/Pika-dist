@@ -79,8 +79,8 @@ try {
   Write-Host 'Checking for the latest Pika build...'
   try { $rel = Invoke-RestMethod 'https://api.github.com/repos/evanemerydesign/Pika-dist/releases/latest' -Headers @{ 'User-Agent' = 'pika-updater' } }
   catch { Stop-Install "could not reach GitHub: $($_.Exception.Message)" }
-  $asset = $rel.assets | Where-Object { $_.name -like '*.yak' } | Select-Object -First 1
-  if (-not $asset) { Stop-Install 'the latest release has no Pika package in it.' }
+  $assets = @($rel.assets | Where-Object { $_.name -like '*.yak' })
+  if (-not $assets) { Stop-Install 'the latest release has no Pika package in it.' }
   $version = $rel.tag_name -replace '^v', ''
 
   Write-Host ''
@@ -116,8 +116,17 @@ try {
   Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Force $tmp | Out-Null
   Write-Host "Downloading Pika $version..."
-  try { Invoke-WebRequest $asset.browser_download_url -OutFile (Join-Path $tmp $asset.name) -UseBasicParsing }
-  catch { Stop-Install "the download failed: $($_.Exception.Message)" }
+  # Each Rhino gets its own package, in its own folder so Yak can't pick the other one. A release
+  # from before the split has one package that runs in both.
+  foreach ($r in $rhinos) {
+    $major = $r.Name -replace '\D', ''
+    $asset = $assets | Where-Object { $_.name -like "*-rh$($major)_*" } | Select-Object -First 1
+    if (-not $asset) { $asset = $assets[0] }
+    $dir = Join-Path $tmp "rh$major"
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    try { Invoke-WebRequest $asset.browser_download_url -OutFile (Join-Path $dir $asset.name) -UseBasicParsing }
+    catch { Stop-Install "the download failed: $($_.Exception.Message)" }
+  }
 
   $ok = @(); $bad = @()
   foreach ($r in $rhinos) {
@@ -130,7 +139,7 @@ try {
         Write-Host "Removing the newer test build $have first."
         & $r.Yak uninstall pika
       }
-      & $r.Yak install --source $tmp pika
+      & $r.Yak install --source (Join-Path $tmp "rh$($r.Name -replace '\D', '')") pika
       $code = $LASTEXITCODE
       # Trust the files, not the exit code alone.
       $there = (Get-Installed $r) -eq $version -and (Get-ChildItem (Join-Path $r.Pkg $version) -Filter Pika.rhp -Recurse -ErrorAction SilentlyContinue)
